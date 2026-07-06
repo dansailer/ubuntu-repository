@@ -117,6 +117,10 @@ Do not enable directory listings (`Indexes`) on a package repository.
 | `APT_SIGNING_PASSPHRASE` | Private key passphrase |
 | `APT_SIGNING_KEY_ID` | Key fingerprint or ID referenced by `registry/conf/distributions` |
 | `APT_PUBLISH_TARGET` | SSH publish target, e.g. `apt-repo@repo-host.internal:/var/www/apt` |
+| `GIT_SIGNING_KEY` | Armored GPG private key used to sign git commits from CI |
+| `GIT_SIGNING_PASSPHRASE` | Passphrase for the git signing key |
+| `GIT_SIGNING_KEY_ID` | Key fingerprint or ID for git commit signing |
+| `GIT_PUSH_TOKEN` | Optional PAT with `contents: write`; use a machine-user token if GHE requires verified signatures |
 
 #### Repository variables
 
@@ -124,15 +128,40 @@ Do not enable directory listings (`Indexes`) on a package repository.
 |---|---|
 | `APT_PUBLISH_URL` | Public repo URL, e.g. `https://apt.internal.example.com/` |
 | `RUN_APT_UPDATE_TEST` | Optional. Set to `false` to skip Docker-based `apt-get update` during verify |
+| `GIT_COMMITTER_NAME` | Optional git author name for manifest commits (default: `github-actions[bot]`) |
+| `GIT_COMMITTER_EMAIL` | Optional git author email; should match the GPG key uid and a GHE user |
 
 #### Environment
 
 Create a `production-apt` environment with required reviewers before publish jobs can deploy.
 
-Allow GitHub Actions to push manifest updates to `main` if branch protection is enabled:
+Allow GitHub Actions to push manifest updates to `main` if branch protection is enabled.
 
-- permit `github-actions[bot]` to bypass or include it in allowed push actors
-- or require the `update-manifest` job to open a PR instead of pushing directly
+#### Signed commits on GitHub Enterprise Server
+
+If `main` requires signed commits, the unsigned `git commit` in CI **will be rejected** on push.
+
+This repository solves that by signing manifest commits with GPG:
+
+1. Create a machine user in GHE (for example `apt-bot`)
+2. Generate a GPG key for that user and upload the **public** key to their GHE account
+3. Store the private key as `GIT_SIGNING_KEY`, `GIT_SIGNING_PASSPHRASE`, `GIT_SIGNING_KEY_ID`
+4. Set repository variables:
+   - `GIT_COMMITTER_NAME=apt-bot`
+   - `GIT_COMMITTER_EMAIL=apt-bot@yourcompany.com` (must match the GPG key uid)
+5. Create a fine-grained or classic PAT for `apt-bot` with `contents: write` and store it as `GIT_PUSH_TOKEN`
+
+The `update-manifest` job then runs:
+
+- `scripts/configure-git-signing.sh` — imports the key and enables `commit.gpgsign`
+- `scripts/commit-and-push.sh` — creates `git commit -S` and pushes via `GIT_PUSH_TOKEN`
+
+If GHE also requires **verified** signatures, using `GIT_PUSH_TOKEN` from the machine user (instead of the default `GITHUB_TOKEN`) is important so the commit author and signing key belong to the same trusted account.
+
+Alternative if policy allows it:
+
+- exempt the machine user or `github-actions[bot]` from the signed-commit rule
+- or switch the job to open a signed PR for human review and merge
 
 ### First-time bootstrap checklist
 

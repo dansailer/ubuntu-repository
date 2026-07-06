@@ -1,0 +1,25 @@
+name: example-cli
+arch: amd64
+platform: linux
+version: "${VERSION}"
+section: utils
+priority: optional
+maintainer: Platform Team <platform@example.com>
+description: Example internal CLI used to validate the packaging pipeline.
+vendor: YourOrg
+homepage: https://github.com/example/ubuntu-registry
+license: Proprietary
+
+contents:
+  - src: sources/example-cli
+    dst: /usr/bin/example-cli
+    file_info:
+      mode: 0755
+      owner: root
+      group: root
+
+scripts:
+  postinstall: |
+    #!/bin/sh
+    set -e
+    echo "example-cli installed"

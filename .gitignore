@@ -1,0 +1,10 @@
+build/
+__pycache__/
+*.pyc
+*.deb
+*.changes
+*.buildinfo
+*.ddeb
+db/
+logs/
+.gnupg/

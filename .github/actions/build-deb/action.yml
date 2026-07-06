@@ -1,0 +1,72 @@
+name: Build Debian package
+description: Build a .deb from nfpm.yaml or debian/ packaging metadata.
+
+inputs:
+  package:
+    description: Package directory name under packages/
+    required: true
+  version:
+    description: Package version to embed in the .deb filename
+    required: true
+  output-dir:
+    description: Directory where the .deb artifact is written
+    required: false
+    default: dist
+
+outputs:
+  deb-path:
+    description: Absolute path to the built .deb file
+    value: ${{ steps.build.outputs.deb-path }}
+  deb-name:
+    description: Built .deb filename
+    value: ${{ steps.build.outputs.deb-name }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install build tooling
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq nfpm dpkg-dev lintian
+
+    - name: Build package
+      id: build
+      shell: bash
+      run: |
+        set -euo pipefail
+        pkg="${{ inputs.package }}"
+        version="${{ inputs.version }}"
+        output_dir="${{ inputs.output-dir }}"
+        pkg_dir="${GITHUB_WORKSPACE}/packages/${pkg}"
+        mkdir -p "${output_dir}"
+
+        if [[ -f "${pkg_dir}/nfpm.yaml" ]]; then
+          export VERSION="${version}"
+          nfpm pkg --config "${pkg_dir}/nfpm.yaml" --target "${output_dir}" --packager nfpm
+        elif [[ -d "${pkg_dir}/debian" ]]; then
+          cd "${pkg_dir}"
+          dpkg-buildpackage -us -uc -b
+          mv ../*.deb "${GITHUB_WORKSPACE}/${output_dir}/"
+        else
+          echo "No nfpm.yaml or debian/ directory found in packages/${pkg}" >&2
+          exit 1
+        fi
+
+        deb_path="$(find "${output_dir}" -maxdepth 1 -name "${pkg}_${version}_amd64.deb" -print -quit)"
+        if [[ -z "${deb_path}" ]]; then
+          deb_path="$(find "${output_dir}" -maxdepth 1 -name "${pkg}_*_${version}_amd64.deb" -print -quit)"
+        fi
+        if [[ -z "${deb_path}" ]]; then
+          deb_path="$(find "${output_dir}" -maxdepth 1 -name '*.deb' -print -quit)"
+        fi
+        if [[ -z "${deb_path}" ]]; then
+          echo "Built .deb not found in ${output_dir}" >&2
+          exit 1
+        fi
+
+        echo "deb-path=${deb_path}" >> "${GITHUB_OUTPUT}"
+        echo "deb-name=$(basename "${deb_path}")" >> "${GITHUB_OUTPUT}"
+        dpkg-deb -I "${deb_path}"
+        lintian "${deb_path}" || true

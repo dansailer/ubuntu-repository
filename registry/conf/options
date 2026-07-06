@@ -1,0 +1,6 @@
+verbose
+basedir .
+dbdir db
+logdir logs
+outdir .
+ask-passphrase

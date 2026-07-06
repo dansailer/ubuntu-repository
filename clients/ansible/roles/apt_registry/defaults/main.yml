@@ -1,0 +1,7 @@
+apt_registry_name: yourorg
+apt_registry_url: https://apt.internal.example.com/
+apt_registry_suite: noble
+apt_registry_component: main
+apt_registry_key_url: https://apt.internal.example.com/keys/apt-repo.gpg
+apt_registry_key_path: /usr/share/keyrings/{{ apt_registry_name }}-archive-keyring.gpg
+apt_registry_list_path: /etc/apt/sources.list.d/{{ apt_registry_name }}.sources

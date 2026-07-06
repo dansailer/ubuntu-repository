@@ -1,0 +1,10 @@
+---
+- name: Configure internal APT repository on Ubuntu 24.04 hosts
+  hosts: noble
+  become: true
+  roles:
+    - role: apt_registry
+      vars:
+        apt_registry_name: yourorg
+        apt_registry_url: https://apt.internal.example.com/
+        apt_registry_key_url: https://apt.internal.example.com/keys/apt-repo.gpg

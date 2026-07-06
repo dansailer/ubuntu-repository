@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -euo pipefail
+echo "example-cli ${EXAMPLE_CLI_VERSION:-1.0.0}"

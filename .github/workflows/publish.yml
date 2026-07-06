@@ -1,0 +1,97 @@
+name: Publish APT repository
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "registry/manifest.yaml"
+      - "registry/conf/**"
+      - "scripts/**"
+      - ".github/workflows/publish.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: apt-publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: [self-hosted, ubuntu, noble]
+    environment: production-apt
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install repository tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq reprepro python3-yaml curl rsync gnupg
+
+      - name: Prepare isolated GnuPG home
+        id: gpg-home
+        shell: bash
+        run: echo "path=$(mktemp -d)" >> "$GITHUB_OUTPUT"
+
+      - name: Import signing key
+        env:
+          GNUPGHOME: ${{ steps.gpg-home.outputs.path }}
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          APT_SIGNING_KEY_ID: ${{ secrets.APT_SIGNING_KEY_ID }}
+        shell: bash
+        run: bash scripts/setup-gpg.sh
+
+      - name: Assemble repository
+        env:
+          GNUPGHOME: ${{ steps.gpg-home.outputs.path }}
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+          APT_SIGNING_KEY_ID: ${{ secrets.APT_SIGNING_KEY_ID }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: bash scripts/assemble-repo.sh
+
+      - name: Verify repository
+        env:
+          GNUPGHOME: ${{ steps.gpg-home.outputs.path }}
+          APT_SIGNING_KEY_ID: ${{ secrets.APT_SIGNING_KEY_ID }}
+          RUN_APT_UPDATE_TEST: ${{ vars.RUN_APT_UPDATE_TEST || 'true' }}
+        shell: bash
+        run: bash scripts/verify-repo.sh
+
+      - name: Publish repository
+        env:
+          GNUPGHOME: ${{ steps.gpg-home.outputs.path }}
+          APT_PUBLISH_TARGET: ${{ secrets.APT_PUBLISH_TARGET }}
+          APT_PUBLISH_URL: ${{ vars.APT_PUBLISH_URL }}
+          APT_SIGNING_KEY_ID: ${{ secrets.APT_SIGNING_KEY_ID }}
+        shell: bash
+        run: bash scripts/publish.sh
+
+      - name: Export public key artifact
+        env:
+          GNUPGHOME: ${{ steps.gpg-home.outputs.path }}
+          APT_SIGNING_KEY_ID: ${{ secrets.APT_SIGNING_KEY_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/keys
+          gpg --batch --export "${APT_SIGNING_KEY_ID}" | gpg --dearmor > build/keys/apt-repo.gpg
+          gpg --batch --export "${APT_SIGNING_KEY_ID}" --armor > build/keys/apt-repo.asc
+
+      - name: Remove temporary GnuPG home
+        if: always()
+        shell: bash
+        run: rm -rf "${{ steps.gpg-home.outputs.path }}"
+
+      - name: Upload keyring artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apt-keyring
+          path: build/keys/
+          if-no-files-found: error

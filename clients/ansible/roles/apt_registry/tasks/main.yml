@@ -1,0 +1,31 @@
+---
+- name: Install prerequisites
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - gnupg
+    state: present
+    update_cache: true
+
+- name: Ensure keyrings directory exists
+  ansible.builtin.file:
+    path: "{{ apt_registry_key_path | dirname }}"
+    state: directory
+    mode: "0755"
+
+- name: Install APT repository signing key
+  ansible.builtin.get_url:
+    url: "{{ apt_registry_key_url }}"
+    dest: "{{ apt_registry_key_path }}"
+    mode: "0644"
+
+- name: Configure APT source
+  ansible.builtin.copy:
+    dest: "{{ apt_registry_list_path }}"
+    mode: "0644"
+    content: |
+      Types: deb
+      URIs: {{ apt_registry_url }}
+      Suites: {{ apt_registry_suite }}
+      Components: {{ apt_registry_component }}
+      Signed-By: {{ apt_registry_key_path }}

@@ -1,0 +1,21 @@
+# Authoritative list of packages published to the APT repository.
+# Only the publish workflow (or an automated PR after a successful build) should
+# update package versions here.
+#
+# artifact sources:
+#   gh-release  - GitHub Release asset named <name>_<version>_amd64.deb
+#   file        - path relative to repo root (for bootstrap / migration only)
+
+suites:
+  noble:
+    components:
+      - main
+    architectures:
+      - amd64
+    packages:
+      - name: example-cli
+        version: "1.0.0"
+        artifact: gh-release
+
+retention:
+  keep_versions_per_package: 1

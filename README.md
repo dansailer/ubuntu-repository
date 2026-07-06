@@ -117,61 +117,82 @@ Do not enable directory listings (`Indexes`) on a package repository.
 | `APT_SIGNING_PASSPHRASE` | Private key passphrase |
 | `APT_SIGNING_KEY_ID` | Key fingerprint or ID referenced by `registry/conf/distributions` |
 | `APT_PUBLISH_TARGET` | SSH publish target, e.g. `apt-repo@repo-host.internal:/var/www/apt` |
+| `APP_PRIVATE_KEY` | PEM private key for the GitHub App that commits manifest updates |
 | `GIT_SIGNING_KEY` | Armored GPG private key used to sign git commits from CI |
 | `GIT_SIGNING_PASSPHRASE` | Passphrase for the git signing key |
 | `GIT_SIGNING_KEY_ID` | Key fingerprint or ID for git commit signing |
-| `GIT_PUSH_TOKEN` | Optional PAT with `contents: write`; use a machine-user token if GHE requires verified signatures |
 
 #### Repository variables
 
 | Variable | Description |
 |---|---|
+| `APP_CLIENT_ID` | GitHub App Client ID |
 | `APT_PUBLISH_URL` | Public repo URL, e.g. `https://apt.internal.example.com/` |
+| `GITHUB_API_URL` | Optional on GHE, e.g. `https://ghe.internal.com/api/v3` |
 | `RUN_APT_UPDATE_TEST` | Optional. Set to `false` to skip Docker-based `apt-get update` during verify |
-| `GIT_COMMITTER_NAME` | Optional git author name for manifest commits (default: `github-actions[bot]`) |
-| `GIT_COMMITTER_EMAIL` | Optional git author email; should match the GPG key uid and a GHE user |
 
 #### Environment
 
 Create a `production-apt` environment with required reviewers before publish jobs can deploy.
 
-Allow GitHub Actions to push manifest updates to `main` if branch protection is enabled.
+Allow the GitHub App bot to push manifest updates to `main` if branch protection is enabled.
+
+#### GitHub App for manifest commits
+
+Manifest updates use a **GitHub App**, not a machine user or PAT.
+
+1. Create an organization GitHub App in GHE
+2. Grant repository permissions:
+   - **Contents**: Read and write
+   - **Metadata**: Read-only
+3. Install the app on the org or on this repository
+4. Store credentials:
+   - variable `APP_CLIENT_ID`
+   - secret `APP_PRIVATE_KEY`
+5. On GHE, also set variable `GITHUB_API_URL` if it differs from the workflow host default
+
+The `update-manifest` job then:
+
+1. Creates an installation token with `actions/create-github-app-token@v3`
+2. Resolves the app bot identity (`my-app[bot] <id+my-app[bot]@users.noreply.github.com>`)
+3. Signs the commit with `GIT_SIGNING_KEY`
+4. Pushes using `gh auth setup-git` and the app token
 
 #### Signed commits on GitHub Enterprise Server
 
-If `main` requires signed commits, the unsigned `git commit` in CI **will be rejected** on push.
+If `main` requires signed commits, unsigned bot pushes are rejected.
 
-This repository solves that by signing manifest commits with GPG:
+You still need a GPG key for `git commit -S`, but authentication and commit authorship come from the GitHub App.
 
-1. Create a machine user in GHE (for example `apt-bot`)
-2. Generate a GPG key for that user and upload the **public** key to their GHE account
-3. Store the private key as `GIT_SIGNING_KEY`, `GIT_SIGNING_PASSPHRASE`, `GIT_SIGNING_KEY_ID`
-4. Set repository variables:
-   - `GIT_COMMITTER_NAME=apt-bot`
-   - `GIT_COMMITTER_EMAIL=apt-bot@yourcompany.com` (must match the GPG key uid)
-5. Create a fine-grained or classic PAT for `apt-bot` with `contents: write` and store it as `GIT_PUSH_TOKEN`
+1. Install the GitHub App first
+2. Discover the bot identity:
 
-The `update-manifest` job then runs:
+```bash
+gh api "/users/YOUR-APP-SLUG[bot]" --jq '{id, login}'
+```
 
-- `scripts/configure-git-signing.sh` — imports the key and enables `commit.gpgsign`
-- `scripts/commit-and-push.sh` — creates `git commit -S` and pushes via `GIT_PUSH_TOKEN`
+3. Create a GPG key whose uid matches the app bot email format:
 
-If GHE also requires **verified** signatures, using `GIT_PUSH_TOKEN` from the machine user (instead of the default `GITHUB_TOKEN`) is important so the commit author and signing key belong to the same trusted account.
+```text
+YOUR-APP-SLUG[bot] <USER_ID+YOUR-APP-SLUG[bot]@users.noreply.github.com>
+```
 
-Alternative if policy allows it:
+4. Store the private key as `GIT_SIGNING_KEY`, `GIT_SIGNING_PASSPHRASE`, `GIT_SIGNING_KEY_ID`
 
-- exempt the machine user or `github-actions[bot]` from the signed-commit rule
-- or switch the job to open a signed PR for human review and merge
+The workflow resolves the author name and email automatically from the app slug, so you do not configure committer variables manually.
+
+If GHE requires **verified** signatures, ask your GHE admin whether app-bot GPG keys can be registered for the app user, or whether cryptographic signing alone satisfies the branch rule.
 
 ### First-time bootstrap checklist
 
-1. Create and store signing secrets (`APT_SIGNING_KEY`, `APT_SIGNING_PASSPHRASE`, `APT_SIGNING_KEY_ID`)
-2. Configure `APT_PUBLISH_TARGET`, `APT_PUBLISH_URL`, and the `production-apt` environment
-3. Register a self-hosted noble runner with SSH/rsync access to the repo host
-4. Upload existing `.deb` files as GitHub Releases (`<name>-<version>` tags) or use temporary `artifact: file` entries
-5. Populate `registry/manifest.yaml`
-6. Run `publish.yml` manually via `workflow_dispatch`
-7. Configure clients with the Ansible role or deb822 source file
+1. Create the GitHub App, install it, and store `APP_CLIENT_ID` / `APP_PRIVATE_KEY`
+2. Create and store signing secrets (`APT_SIGNING_KEY`, `APT_SIGNING_PASSPHRASE`, `APT_SIGNING_KEY_ID`, `GIT_SIGNING_KEY`, `GIT_SIGNING_PASSPHRASE`, `GIT_SIGNING_KEY_ID`)
+3. Configure `APT_PUBLISH_TARGET`, `APT_PUBLISH_URL`, and the `production-apt` environment
+4. Register a self-hosted noble runner with SSH/rsync access to the repo host
+5. Upload existing `.deb` files as GitHub Releases (`<name>-<version>` tags) or use temporary `artifact: file` entries
+6. Populate `registry/manifest.yaml`
+7. Run `publish.yml` manually via `workflow_dispatch`
+8. Configure clients with the Ansible role or deb822 source file
 
 Until the first GitHub Release exists for every entry in `manifest.yaml`, publish will fail by design.
 
@@ -325,6 +346,7 @@ Confirm:
 - Use the `production-apt` environment approval gate
 - The manifest keeps one version per package by default to encourage security updates
 - Old packages are not carried forward because publish rebuilds from the manifest only
+- Manifest commits authenticate with a GitHub App installation token, not a machine-user PAT
 - Publish jobs use an isolated temporary `GNUPGHOME` so signing keys are not left on shared runners
 - `publish.sh` validates `APT_PUBLISH_TARGET`, uses `BatchMode` SSH, and rolls back to `previous/` if live verification fails
 - Manifest updates happen in a single post-build job to avoid parallel push races

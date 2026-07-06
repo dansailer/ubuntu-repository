@@ -24,6 +24,14 @@ branch="${GIT_PUSH_BRANCH:-main}"
 remote="${GIT_PUSH_REMOTE:-origin}"
 push_url="${GIT_PUSH_URL:-}"
 
+if [[ -n "${GH_TOKEN:-}" ]] && [[ -z "$push_url" ]]; then
+  if [[ -n "${GITHUB_SERVER_URL:-}" ]]; then
+    export GH_HOST="${GITHUB_SERVER_URL#https://}"
+    GH_HOST="${GH_HOST#http://}"
+  fi
+  gh auth setup-git
+fi
+
 if [[ -n "$push_url" ]]; then
   git push "$push_url" "HEAD:${branch}"
 else
